@@ -15,6 +15,9 @@ from conftest import make_synth_guitar_pair
 def test_reference_analysis_and_identity_zero_rmse():
     p, m, true_ir, fs = make_synth_guitar_pair(fs=48000, duration_sec=10.0, lag_samples=0)
     ref = build_reference_analysis(m, fs)
+    np.testing.assert_array_equal(ref.guitar_mask, (ref.fm >= 70.0) & (ref.fm <= 16000.0))
+    np.testing.assert_array_equal(ref.align_mask, (ref.fm >= 80.0) & (ref.fm <= 12000.0))
+    assert np.any(ref.guitar_mask) and np.any(ref.align_mask)
     metrics, curve = evaluate_variant(true_ir * 0.25, p, ref)  # scaled IR still aligns to ~0 dB RMSE
     assert metrics.rmse_guitar_db < 0.25
     assert metrics.max_dev_guitar_db < 0.5
