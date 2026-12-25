@@ -12,11 +12,30 @@ dependencies = [
     "numpy>=2.2.3",
     "scipy>=1.15.1",
     "soundfile>=0.13.1",
+    "sounddevice>=0.5.0",
     "fastapi>=0.115.8",
     "uvicorn>=0.34.0",
     "python-multipart>=0.0.20",
 ]
 
+[dependency-groups]
+dev = ["pytest>=8.0.0"]
+
 [project.scripts]
 vics-ir-generator = "vics_ir_generator:main"
 vics-ir-generator-web-dev = "api:start_dev_server"
+acoustic-ir-gui = "acoustic_ir.gui:main"
+acoustic-ir-cli = "acoustic_ir.cli:main"
+
+[tool.hatch.build.targets.wheel]
+only-include = [
+    "acoustic_ir",
+    "vics_ir_generator.py",
+    "cuki_ir_core.py",
+    "api.py",
+    "redirect_server.py",
+    "static",
+]
+
+[tool.pytest.ini_options]
+pythonpath = [".", "tests/python"]
