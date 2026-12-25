@@ -6,6 +6,7 @@ import argparse
 import sys
 from pathlib import Path
 
+from acoustic_ir.i18n import plot_labels_for
 from acoustic_ir.models import GenerationRequest, GenerationResult
 from acoustic_ir.registry import VARIANT_IDS
 from acoustic_ir.service import run_generation_job
@@ -132,7 +133,7 @@ def main(argv: list[str] | None = None) -> int:
         normalization=args.normalization,
         export_previews=args.export_previews,
     )
-    result = run_generation_job(request)
+    result = run_generation_job(request, plot_labels=plot_labels_for(args.lang))
     _print_summary(result)
     return 0 if result.preflight.ok else 1
 

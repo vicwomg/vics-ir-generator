@@ -101,3 +101,47 @@ Run the dependency-free unit tests with Node.js 20 or newer:
 ```bash
 node --test tests/dsp.test.mjs
 ```
+
+## Local Desktop Merged Tool (GEQ-combination)
+
+An additional bilingual (English / 中文) desktop GUI and batch CLI live under `acoustic_ir/`. They combine the repository's original algorithms with pure-Python GEQ/phase variants and export pedal-ready WAVs, comparison plots, and equal-loudness A/B audition clips.
+
+### Launch
+
+```bash
+# Desktop GUI (English default with 中文 toggle)
+uv run acoustic-ir-gui
+
+# Headless batch CLI
+uv run acoustic-ir-cli <piezo_path.wav> <mic_path.wav> [OPTIONS]
+```
+
+Common CLI options: `--variants default|all|<id,id,...>`, `--ir-length 2048`, `--sample-rate 48000`, `--bit-depth PCM_16|PCM_24|FLOAT`, `--smoothing 0.3333`, `--normalization peak_095|unity_rms`, `--export-previews`, `--lang en|zh`.
+
+### 60–75 s Recording Guidelines
+
+- Record piezo (DI) and reference microphone simultaneously on separate mono channels.
+- Play **60–75 seconds** mixing open chords, strumming, and fingerpicking across the neck (Cuki/Octave GEQ variants require at least 20 s; `octave_jf45` requires 51 s+).
+- Target peaks around **-12 to -6 dBFS** with zero clipping at **44.1 kHz** or **48 kHz** (24-bit recommended).
+
+### Available Variants (9)
+
+- **Recommended:** `merged` (GEQ hybrid combining Vic's minimum-phase match with Octave's 1/3-octave GEQ polish)
+- **Repository Baselines:** `vic_orig`, `cuki_py_std`, `cuki_py_m`, `cuki_py_bld`
+- **Octave Pure-Python:** `octave_geq`, `octave_mph`, `octave_itp`, `octave_jf45`
+
+Default checked set: `merged`, `vic_orig`, `cuki_py_m`, `octave_mph`.
+
+### Linux System Dependencies
+
+On Debian/Ubuntu, install Tk and PortAudio if missing:
+
+```bash
+sudo apt-get install python3-tk libportaudio2
+```
+
+If `sounddevice`/PortAudio is unavailable, the GUI falls back cleanly to **Export Preview WAVs**.
+
+### Legacy & Web Boundary
+
+The original CLI (`vics_ir_generator.py`), Cuki core (`cuki_ir_core.py`), FastAPI server (`api.py`), redirect server (`redirect_server.py`), static browser app (`static/`), and JavaScript DSP tests (`tests/*.mjs`) remain untouched and continue to work independently.
