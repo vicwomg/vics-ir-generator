@@ -57,6 +57,7 @@ def test_merged_holdout_rmse_under_1db_across_all_ir_lengths(ir_length: int) -> 
     assert diag.elapsed_sec >= 0.0
     assert diag.active_frames > 0
     assert diag.extra["stage2_regressed"] is False
+    assert isinstance(diag.extra["stage2_improved"], bool)
 
     rmse = _holdout_rmse_db(piezo[split:], mic[split:], ir, fs)
     assert rmse < 1.0, f"ir_length={ir_length}: hold-out RMSE {rmse:.3f} dB >= 1.0 dB"

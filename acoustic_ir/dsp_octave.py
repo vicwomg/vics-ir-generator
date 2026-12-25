@@ -12,6 +12,7 @@ import numpy as np
 from scipy import signal
 
 from acoustic_ir.dsp_filters import half_blackman_window, peaking_eq_octave_coeffs
+from acoustic_ir.models import VariantSkipError
 
 _JF45_SEGMENT_SIZE = 1 << 17  # 131072 samples (~3s at 44.1/48 kHz)
 _JF45_MIN_SAMPLES = 17 * _JF45_SEGMENT_SIZE
@@ -171,7 +172,7 @@ def _compute_irgeq(
     n_buff = int(fs)
     nb_max = (nb // n_buff) - 10
     if nb < 20 * n_buff or nb_max <= 0:
-        raise ValueError("Audio too short for Octave GEQ: at least 20 seconds required.")
+        raise VariantSkipError("Audio too short for Octave GEQ: at least 20 seconds required.")
 
     alice = np.empty((ir_length, nb_max), dtype=np.complex128)
     unit_fir = None
@@ -277,7 +278,7 @@ def _compute_octave_jf45(
     """Compute Jon Fields' JF45 segment-averaged deconvolved IR."""
     nb = min(len(piezo), len(mic))
     if nb < _JF45_MIN_SAMPLES:
-        raise ValueError(
+        raise VariantSkipError(
             "Audio too short for Octave_JF45: requires at least "
             f"{_JF45_MIN_SAMPLES} samples (17 segments of {_JF45_SEGMENT_SIZE})."
         )
@@ -313,7 +314,7 @@ def _compute_octave_jf45(
             count += 1
 
     if count == 0:
-        raise ValueError("JF45: zero valid segments processed due to clip/min errors")
+        raise VariantSkipError("JF45: zero valid segments processed due to clip/min errors")
 
     irnnz = np.real(np.fft.ifft(acc / count))[:ir_length]
     return _peak_normalize(irnnz, 0.95)

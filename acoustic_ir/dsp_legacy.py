@@ -12,6 +12,7 @@ import numpy as np
 from scipy import signal
 
 from acoustic_ir.dsp_filters import cepstral_minimum_phase, half_blackman_window
+from acoustic_ir.models import VariantSkipError
 
 _CUKI_VARIANT_IDS = ("cuki_py_std", "cuki_py_m", "cuki_py_bld")
 
@@ -98,7 +99,7 @@ def compute_vic_original_ir(
     nb = min(len(p_data), len(m_data))
     nb_max = int(np.floor(nb / n_buff)) - 1
     if nb_max <= 0:
-        raise ValueError("Audio files are too short. At least 2 seconds required for chunk processing.")
+        raise VariantSkipError("Audio files are too short. At least 2 seconds required for chunk processing.")
 
     alice = np.zeros((n_bf, nb_max), dtype=complex)
     epsilon = 1e-12
@@ -164,6 +165,96 @@ def compute_vic_original_ir(
     return _require_finite(ir1 / peak2 * 0.99, "Vic original")
 
 
+def _compute_cuki_stage1(
+    piezo: np.ndarray,
+    mic: np.ndarray,
+    fs: int,
+    ir_length: int,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Compute Cuki Python Stage 1 ``IR2`` and return ``(ir2, pic_sig, mic_sig)``."""
+    p_data = _to_mono_f64(piezo)
+    m_data = _to_mono_f64(mic)
+    n_bf = int(ir_length)
+    n_buff = int(fs)
+    nb = min(len(p_data), len(m_data))
+    nb_max = math.floor(nb / n_buff) - 10
+    if nb < 20 * n_buff or nb_max <= 0:
+        raise VariantSkipError(
+            "Audio files are too short. At least 20 seconds required for Cuki Python baseline."
+        )
+
+    mic_sig = m_data[:nb]
+    pic_sig = p_data[:nb]
+
+    alice = np.zeros((n_bf, nb_max), dtype=complex)
+    for n in range(nb_max):
+        i = 3 * n_buff + n * n_buff
+        with np.errstate(divide="ignore", invalid="ignore"):
+            fir = np.divide(
+                np.fft.fft(mic_sig[i : i + n_buff - 1], n_bf),
+                np.fft.fft(pic_sig[i : i + n_buff - 1], n_bf),
+            )
+        if np.any(np.isinf(fir)) or np.any(np.isnan(fir)):
+            impulse = np.zeros(n_buff, dtype=np.float64)
+            impulse[0] = 1.0
+            fir = np.fft.fft(impulse, n_bf)
+        alice[0:n_bf, n] = fir
+
+    alice_avg = np.zeros(n_bf, dtype=complex)
+    for i in range(n_bf):
+        a = alice[i, :]
+        kept = a[np.absolute(np.absolute(a) - np.mean(a)) < 2 * np.std(a)]
+        if len(kept) == 0:
+            alice_avg[i] = np.nan
+        elif np.any(np.isnan(kept)) or np.any(np.isinf(kept)):
+            alice_avg[i] = 1.0
+        else:
+            alice_avg[i] = np.mean(kept)
+
+    ir2_complex = np.fft.ifft(alice_avg)
+    ir2_complex = np.multiply(ir2_complex, half_blackman_window(n_bf))
+    peak2 = float(np.amax(np.absolute(ir2_complex)))
+    if peak2 <= 0.0 or not math.isfinite(peak2):
+        raise ValueError("Cuki Python Stage 1 produced a silent or non-finite IR.")
+    ir2 = _require_finite(np.real(ir2_complex / peak2 * 0.95), "Cuki Python Std")
+    return ir2, pic_sig, mic_sig
+
+
+def _compute_cuki_bld(ir2: np.ndarray) -> np.ndarray:
+    """Compute Cuki Python ``Std_Bld`` from Stage 1 ``ir2``."""
+    irx = np.zeros(len(ir2), dtype=np.float64)
+    irx[0] = 1.0
+    return _require_finite((irx + ir2) / 2.0, "Cuki Python Std_Bld")
+
+
+def _compute_cuki_stage2_m(
+    pic_sig: np.ndarray,
+    mic_sig: np.ndarray,
+    fs: int,
+    ir2: np.ndarray,
+) -> np.ndarray:
+    """Compute Cuki Python Stage 2 ``M`` from Stage 1 ``ir2``."""
+    n_buff = int(fs)
+    nn3 = np.arange(10 * n_buff + 1, 20 * n_buff)
+    ms = mic_sig[nn3]
+    ps = signal.oaconvolve(pic_sig[nn3], ir2, mode="same")
+    p_mic, f1, f2 = _oct_spectrum_legacy(ms / np.amax(np.absolute(ms)), fs, eps=0.0)
+    p_piezo, _, _ = _oct_spectrum_legacy(ps / np.amax(np.absolute(ps)), fs, eps=0.0)
+    g0 = p_mic - p_piezo
+
+    ir1 = ir2.copy()
+    for i in range(len(f1)):
+        g = 10.0 ** (g0[i] / 20.0)
+        b_coef, a_coef = signal.butter(2, [f1[i], f2[i]], btype="bandpass", fs=fs)
+        sfilt1 = signal.lfilter(b_coef, a_coef, ir1) * (g - 1.0)
+        ir1 = ir1 + sfilt1
+
+    peak1 = float(np.amax(np.absolute(ir1)))
+    if peak1 <= 0.0 or not math.isfinite(peak1):
+        raise ValueError("Cuki Python Stage 2 produced a silent or non-finite IR.")
+    return _require_finite(ir1 / peak1 * 0.95, "Cuki Python M")
+
+
 def compute_cuki_python_variants(
     piezo: np.ndarray,
     mic: np.ndarray,
@@ -183,76 +274,16 @@ def compute_cuki_python_variants(
     if not requested:
         return {}
 
-    p_data = _to_mono_f64(piezo)
-    m_data = _to_mono_f64(mic)
-    n_bf = int(ir_length)
-    n_buff = int(fs)
-    nb = min(len(p_data), len(m_data))
-    nb_max = math.floor(nb / n_buff) - 10
-    if nb < 20 * n_buff or nb_max <= 0:
-        raise ValueError(
-            "Audio files are too short. At least 20 seconds required for Cuki Python baseline."
-        )
-
-    mic_sig = m_data[:nb]
-    pic_sig = p_data[:nb]
-
-    alice = np.zeros((n_bf, nb_max), dtype=complex)
-    for n in range(nb_max):
-        i = 3 * n_buff + n * n_buff
-        fir = np.divide(
-            np.fft.fft(mic_sig[i : i + n_buff - 1], n_bf),
-            np.fft.fft(pic_sig[i : i + n_buff - 1], n_bf),
-        )
-        if np.any(np.isinf(fir)) or np.any(np.isnan(fir)):
-            impulse = np.zeros(n_buff, dtype=np.float64)
-            impulse[0] = 1.0
-            fir = np.fft.fft(impulse, n_bf)
-        alice[0:n_bf, n] = fir
-
-    alice_avg = np.zeros(n_bf, dtype=complex)
-    for i in range(n_bf):
-        a = alice[i, :]
-        kept = a[np.absolute(np.absolute(a) - np.mean(a)) < 2 * np.std(a)]
-        if np.any(np.isnan(kept)) or np.any(np.isinf(kept)):
-            alice_avg[i] = 1.0
-        else:
-            alice_avg[i] = np.mean(kept)
-
-    ir2_complex = np.fft.ifft(alice_avg)
-    ir2_complex = np.multiply(ir2_complex, half_blackman_window(n_bf))
-    peak2 = float(np.amax(np.absolute(ir2_complex)))
-    if peak2 <= 0.0 or not math.isfinite(peak2):
-        raise ValueError("Cuki Python Stage 1 produced a silent or non-finite IR.")
-    ir2 = _require_finite(np.real(ir2_complex / peak2 * 0.95), "Cuki Python Std")
+    ir2, pic_sig, mic_sig = _compute_cuki_stage1(piezo, mic, fs, ir_length)
 
     out: dict[str, np.ndarray] = {}
     if "cuki_py_std" in requested:
         out["cuki_py_std"] = ir2.copy()
 
     if "cuki_py_bld" in requested:
-        irx = np.zeros(n_bf, dtype=np.float64)
-        irx[0] = 1.0
-        out["cuki_py_bld"] = _require_finite((irx + ir2) / 2.0, "Cuki Python Std_Bld")
+        out["cuki_py_bld"] = _compute_cuki_bld(ir2)
 
     if "cuki_py_m" in requested:
-        nn3 = np.arange(10 * n_buff + 1, 20 * n_buff)
-        ms = mic_sig[nn3]
-        ps = signal.oaconvolve(pic_sig[nn3], ir2, mode="same")
-        p_mic, f1, f2 = _oct_spectrum_legacy(ms / np.amax(np.absolute(ms)), fs, eps=0.0)
-        p_piezo, _, _ = _oct_spectrum_legacy(ps / np.amax(np.absolute(ps)), fs, eps=0.0)
-        g0 = p_mic - p_piezo
-
-        ir1 = ir2.copy()
-        for i in range(len(f1)):
-            g = 10.0 ** (g0[i] / 20.0)
-            b_coef, a_coef = signal.butter(2, [f1[i], f2[i]], btype="bandpass", fs=fs)
-            sfilt1 = signal.lfilter(b_coef, a_coef, ir1) * (g - 1.0)
-            ir1 = ir1 + sfilt1
-
-        peak1 = float(np.amax(np.absolute(ir1)))
-        if peak1 <= 0.0 or not math.isfinite(peak1):
-            raise ValueError("Cuki Python Stage 2 produced a silent or non-finite IR.")
-        out["cuki_py_m"] = _require_finite(ir1 / peak1 * 0.95, "Cuki Python M")
+        out["cuki_py_m"] = _compute_cuki_stage2_m(pic_sig, mic_sig, fs, ir2)
 
     return out

@@ -17,9 +17,19 @@ from acoustic_ir.analysis import (
     evaluate_variant,
 )
 from acoustic_ir.audition import prepare_audition_buffers
-from acoustic_ir.dsp_legacy import compute_cuki_python_variants, compute_vic_original_ir
+from acoustic_ir.dsp_legacy import (
+    _compute_cuki_bld,
+    _compute_cuki_stage1,
+    _compute_cuki_stage2_m,
+    compute_vic_original_ir,
+)
 from acoustic_ir.dsp_merged import compute_merged_ir
-from acoustic_ir.dsp_octave import compute_octave_variants
+from acoustic_ir.dsp_octave import (
+    _compute_irgeq,
+    _compute_octave_itp,
+    _compute_octave_mph,
+    compute_octave_variants,
+)
 from acoustic_ir.io import (
     create_output_dir,
     export_preview_wavs,
@@ -32,6 +42,7 @@ from acoustic_ir.models import (
     GenerationResult,
     VariantDiagnostics,
     VariantOutcome,
+    VariantSkipError,
     VariantSpec,
 )
 from acoustic_ir.registry import get_variant_spec, min_required_samples
@@ -79,6 +90,94 @@ def _resolve_output_dir(request: GenerationRequest) -> Path:
     return out_dir
 
 
+def _run_derived_family(
+    family_specs: list[VariantSpec],
+    piezo: np.ndarray,
+    mic: np.ndarray,
+    fs: int,
+    ir_length: int,
+    stage1_fn: Callable[[], Any],
+    derived_fns: dict[str, Callable[[Any], np.ndarray]],
+    outcomes_by_id: dict[str, VariantOutcome],
+) -> None:
+    """Run a shared Stage-1 helper once, isolating each derived variant."""
+    eligible: list[VariantSpec] = []
+    n_samples = min(len(piezo), len(mic))
+    for spec in family_specs:
+        required = min_required_samples(spec, fs)
+        if n_samples < required:
+            outcomes_by_id[spec.id] = VariantOutcome(
+                spec=spec,
+                status="skipped",
+                message=(
+                    f"Audio too short: {n_samples / fs:.2f}s available, "
+                    f"{required / fs:.2f}s required."
+                ),
+            )
+        else:
+            eligible.append(spec)
+
+    if not eligible:
+        return
+
+    t0 = time.perf_counter()
+    try:
+        shared = stage1_fn()
+        stage1_elapsed = time.perf_counter() - t0
+    except VariantSkipError as exc:
+        elapsed = time.perf_counter() - t0
+        for spec in eligible:
+            outcomes_by_id[spec.id] = VariantOutcome(
+                spec=spec,
+                status="skipped",
+                diagnostics=VariantDiagnostics(elapsed_sec=elapsed),
+                message=str(exc),
+            )
+        return
+    except Exception as exc:
+        elapsed = time.perf_counter() - t0
+        for spec in eligible:
+            outcomes_by_id[spec.id] = VariantOutcome(
+                spec=spec,
+                status="error",
+                diagnostics=VariantDiagnostics(elapsed_sec=elapsed),
+                message=str(exc),
+            )
+        return
+
+    shared_per_variant = stage1_elapsed / float(max(1, len(eligible)))
+    for spec in eligible:
+        vt0 = time.perf_counter()
+        try:
+            ir_raw = _validate_ir(derived_fns[spec.id](shared), ir_length)
+            outcomes_by_id[spec.id] = VariantOutcome(
+                spec=spec,
+                status="ok",
+                ir_raw=ir_raw,
+                diagnostics=VariantDiagnostics(
+                    elapsed_sec=shared_per_variant + (time.perf_counter() - vt0)
+                ),
+            )
+        except VariantSkipError as exc:
+            outcomes_by_id[spec.id] = VariantOutcome(
+                spec=spec,
+                status="skipped",
+                diagnostics=VariantDiagnostics(
+                    elapsed_sec=shared_per_variant + (time.perf_counter() - vt0)
+                ),
+                message=str(exc),
+            )
+        except Exception as exc:
+            outcomes_by_id[spec.id] = VariantOutcome(
+                spec=spec,
+                status="error",
+                diagnostics=VariantDiagnostics(
+                    elapsed_sec=shared_per_variant + (time.perf_counter() - vt0)
+                ),
+                message=str(exc),
+            )
+
+
 def _run_batch_family(
     family_specs: list[VariantSpec],
     piezo: np.ndarray,
@@ -111,7 +210,7 @@ def _run_batch_family(
     try:
         generated = runner([spec.id for spec in eligible])
         elapsed = time.perf_counter() - t0
-    except ValueError as exc:
+    except VariantSkipError as exc:
         elapsed = time.perf_counter() - t0
         for spec in eligible:
             outcomes_by_id[spec.id] = VariantOutcome(
@@ -252,7 +351,7 @@ def run_generation_job(
                     ir_raw=ir_raw,
                     diagnostics=diag,
                 )
-            except ValueError as exc:
+            except VariantSkipError as exc:
                 outcomes_by_id[spec.id] = VariantOutcome(
                     spec=spec,
                     status="skipped",
@@ -296,7 +395,7 @@ def run_generation_job(
                     ir_raw=ir_raw,
                     diagnostics=VariantDiagnostics(elapsed_sec=time.perf_counter() - t0),
                 )
-            except ValueError as exc:
+            except VariantSkipError as exc:
                 outcomes_by_id[spec.id] = VariantOutcome(
                     spec=spec,
                     status="skipped",
@@ -311,26 +410,29 @@ def run_generation_job(
                     message=str(exc),
                 )
 
-    # 3. cuki_py_* family
+    # 3. cuki_py_* family (isolated per derived variant)
     cuki_specs = [spec_by_id[vid] for vid in _CUKI_FAMILY if vid in spec_by_id]
     if cuki_specs:
         if _is_cancelled(cancel_event):
             return _cancelled_result()
         _emit(progress_cb, "family:cuki_py", 0.45)
-        _run_batch_family(
+        _run_derived_family(
             cuki_specs,
             piezo,
             mic,
             fs,
             request.ir_length,
-            lambda vids: compute_cuki_python_variants(
-                piezo, mic, fs, ir_length=request.ir_length, variant_ids=vids
-            ),
+            lambda: _compute_cuki_stage1(piezo, mic, fs, request.ir_length),
+            {
+                "cuki_py_std": lambda s: s[0].copy(),
+                "cuki_py_bld": lambda s: _compute_cuki_bld(s[0]),
+                "cuki_py_m": lambda s: _compute_cuki_stage2_m(s[1], s[2], fs, s[0]),
+            },
             outcomes_by_id,
         )
 
-    # 4. octave_* family (run shared GEQ/MPh/itp group separately from jf45 so a
-    #    single duration/segment ValueError in jf45 never skips GEQ/MPh/itp).
+    # 4. octave_* family (run shared GEQ/MPh/itp group with per-variant isolation
+    #    and separately from jf45 so a failure in one variant never discards others).
     octave_shared_specs = [
         spec_by_id[vid]
         for vid in ("octave_geq", "octave_mph", "octave_itp")
@@ -340,15 +442,23 @@ def run_generation_job(
         if _is_cancelled(cancel_event):
             return _cancelled_result()
         _emit(progress_cb, "family:octave_geq", 0.60)
-        _run_batch_family(
+        _run_derived_family(
             octave_shared_specs,
             piezo,
             mic,
             fs,
             request.ir_length,
-            lambda vids: compute_octave_variants(
-                piezo, mic, fs, ir_length=request.ir_length, variant_ids=vids
+            lambda: _compute_irgeq(
+                np.asarray(piezo, dtype=np.float64).ravel(),
+                np.asarray(mic, dtype=np.float64).ravel(),
+                fs,
+                request.ir_length,
             ),
+            {
+                "octave_geq": lambda ir_geq: ir_geq,
+                "octave_mph": lambda ir_geq: _compute_octave_mph(ir_geq),
+                "octave_itp": lambda ir_geq: _compute_octave_itp(ir_geq, fs),
+            },
             outcomes_by_id,
         )
 
@@ -391,7 +501,12 @@ def run_generation_job(
             p_ref=piezo,
             bit_depth=request.bit_depth,
         )
-        preflight.warnings.extend(norm_diags)
+        for diag in norm_diags:
+            if diag.code == "low_headroom_pcm16" and any(
+                w.code == "low_headroom_pcm16" for w in preflight.warnings
+            ):
+                continue
+            preflight.warnings.append(diag)
         outcome.metrics = metrics
         outcome.welch_db = welch_db
         outcome.ir_exported = ir_exported

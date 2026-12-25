@@ -9,6 +9,10 @@ from typing import Any, Literal
 import numpy as np
 
 
+class VariantSkipError(ValueError):
+    """Raised when an input signal cannot satisfy a variant's duration/segment rules."""
+
+
 @dataclass
 class AudioTrack:
     """Loaded and normalized mono audio track with source metadata."""

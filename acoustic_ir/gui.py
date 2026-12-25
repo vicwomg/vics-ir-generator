@@ -122,6 +122,8 @@ class AcousticIRApp:
         self._poll_after_id: str | None = None
         self._last_result: GenerationResult | None = None
         self._last_progress: tuple[str, float] | None = None
+        self._last_audition_status: tuple[str, dict[str, Any]] | None = None
+        self._preflight_dirty: bool = False
         self._is_running = False
         self._is_playing = False
         self._active_audition_key = "pickup"
@@ -301,8 +303,8 @@ class AcousticIRApp:
         out_frame.columnconfigure(0, weight=1)
         self._lockable_widgets.extend([out_entry, self._out_browse_btn])
 
-        self.pickup_var.trace_add("write", lambda *_: self._update_preflight_hint())
-        self.mic_var.trace_add("write", lambda *_: self._update_preflight_hint())
+        self.pickup_var.trace_add("write", lambda *_: self._on_input_path_changed())
+        self.mic_var.trace_add("write", lambda *_: self._on_input_path_changed())
 
     def _build_advanced_tab(self) -> None:
         ttk = self._ttk
@@ -577,6 +579,12 @@ class AcousticIRApp:
         self._refresh_combos()
         self._update_preflight_hint()
 
+        if self._last_audition_status is not None:
+            a_key, a_params = self._last_audition_status
+            self._audition_status_lbl.config(text=t(a_key, lang, **a_params))
+        else:
+            self._audition_status_lbl.config(text="")
+
         if self._last_progress is not None and self._is_running:
             stage_key, frac = self._last_progress
             stage_text = t(f"stage_{stage_key}", lang)
@@ -630,12 +638,20 @@ class AcousticIRApp:
         if path:
             self.output_dir_var.set(path)
 
+    def _on_input_path_changed(self) -> None:
+        self._preflight_dirty = True
+        self._update_preflight_hint()
+
     def _update_preflight_hint(self) -> None:
         p = self.pickup_var.get().strip()
         m = self.mic_var.get().strip()
         if not p or not m:
             self._preflight_lbl.config(text=t("preflight_waiting", self.lang))
-        elif self._last_result is not None and not self._last_result.preflight.ok:
+        elif (
+            not self._preflight_dirty
+            and self._last_result is not None
+            and not self._last_result.preflight.ok
+        ):
             errs = self._last_result.preflight.errors
             lines = [t("preflight_errors", self.lang, count=len(errs))]
             lines.extend(_format_diagnostic(d, self.lang) for d in errs)
@@ -796,6 +812,7 @@ class AcousticIRApp:
         self._last_progress = None
         self._set_controls_locked(False)
         self._last_result = result
+        self._preflight_dirty = False
 
         if result.cancelled:
             self.progress_var.set(0.0)
@@ -976,10 +993,18 @@ class AcousticIRApp:
         else:
             self._toggle_playback()
 
+    def _set_audition_status(self, key: str | None, **params: Any) -> None:
+        if key is None:
+            self._last_audition_status = None
+            self._audition_status_lbl.config(text="")
+            return
+        self._last_audition_status = (key, params)
+        self._audition_status_lbl.config(text=t(key, self.lang, **params))
+
     def _toggle_playback(self) -> None:
         lang = self.lang
         if self._last_result is None or self._last_result.audition is None:
-            self._audition_status_lbl.config(text=t("audition_no_buffers", lang))
+            self._set_audition_status("audition_no_buffers")
             return
         if self._is_playing:
             self.player.pause()
@@ -989,42 +1014,37 @@ class AcousticIRApp:
 
         available, reason = self.player.is_available()
         if not available:
-            self._audition_status_lbl.config(
-                text=t("audition_unavailable", lang, reason=reason or "unknown")
+            self._set_audition_status(
+                "audition_unavailable", reason=reason or "unknown"
             )
             return
 
         ok, err = self.player.play(self._active_audition_key)
         if not ok:
-            self._audition_status_lbl.config(
-                text=t("audition_unavailable", lang, reason=err or "unknown")
+            self._set_audition_status(
+                "audition_unavailable", reason=err or "unknown"
             )
             return
         self._is_playing = True
         self._play_btn.config(text=t("audition_pause", lang))
-        self._audition_status_lbl.config(text="")
+        self._set_audition_status(None)
 
     def _on_export_previews(self) -> None:
-        lang = self.lang
         if (
             self._last_result is None
             or self._last_result.audition is None
             or self._last_result.output_dir is None
         ):
-            self._audition_status_lbl.config(text=t("audition_no_buffers", lang))
+            self._set_audition_status("audition_no_buffers")
             return
         try:
             export_preview_wavs(
                 self._last_result.audition, self._last_result.output_dir
             )
             preview_dir = self._last_result.output_dir / "previews"
-            self._audition_status_lbl.config(
-                text=t("audition_exported", lang, path=str(preview_dir))
-            )
+            self._set_audition_status("audition_exported", path=str(preview_dir))
         except Exception as exc:
-            self._audition_status_lbl.config(
-                text=t("audition_export_failed", lang, reason=str(exc))
-            )
+            self._set_audition_status("audition_export_failed", reason=str(exc))
 
     def _on_open_folder(self) -> None:
         if self._last_result is None or self._last_result.output_dir is None:

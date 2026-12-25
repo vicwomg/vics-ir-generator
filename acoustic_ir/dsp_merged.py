@@ -311,7 +311,8 @@ def compute_merged_ir(
             "corr_score": float(corr_score),
             "stage2_initial_err_db": initial_err,
             "stage2_best_err_db": best_err,
-            "stage2_regressed": False,
+            "stage2_regressed": bool(best_err > initial_err + 1e-12),
+            "stage2_improved": bool(best_err < initial_err - 1e-12),
         },
     )
     return best_ir, diagnostics

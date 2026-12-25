@@ -100,3 +100,58 @@ def test_format_diagnostic_matches_all_io_codes_in_en_and_zh():
             assert "{" not in rendered and "}" not in rendered
             if diag.code == "clipping_detected":
                 assert "2.50%" in rendered
+
+
+def test_gui_preflight_dirty_and_audition_status_helpers():
+    from acoustic_ir.gui import AcousticIRApp
+    from acoustic_ir.models import Diagnostic, GenerationRequest, GenerationResult, PreflightReport
+
+    class _FakeVar:
+        def __init__(self, val: str) -> None:
+            self._val = val
+
+        def get(self) -> str:
+            return self._val
+
+        def set(self, val: str) -> None:
+            self._val = val
+
+    class _FakeLabel:
+        def __init__(self) -> None:
+            self.text = ""
+
+        def config(self, **kw) -> None:
+            if "text" in kw:
+                self.text = kw["text"]
+
+    app = object.__new__(AcousticIRApp)
+    app.lang = "en"
+    app.pickup_var = _FakeVar("/tmp/a.wav")
+    app.mic_var = _FakeVar("/tmp/b.wav")
+    app._preflight_lbl = _FakeLabel()
+    app._audition_status_lbl = _FakeLabel()
+    app._last_audition_status = None
+    app._preflight_dirty = False
+    app._last_result = GenerationResult(
+        request=GenerationRequest(Path("/tmp/a.wav"), Path("/tmp/b.wav"), None, ["merged"]),
+        preflight=PreflightReport(
+            ok=False,
+            warnings=[],
+            errors=[Diagnostic("error", "silent_audio", {"role": "piezo", "peak": 0.0, "rms_dbfs": -240.0})],
+        ),
+    )
+
+    app._update_preflight_hint()
+    assert "Preflight failed" in app._preflight_lbl.text
+
+    app.pickup_var.set("/tmp/new_a.wav")
+    app._on_input_path_changed()
+    assert app._preflight_dirty is True
+    assert "ready to generate" in app._preflight_lbl.text
+
+    app._set_audition_status("audition_no_buffers")
+    assert "Generate IRs first" in app._audition_status_lbl.text
+    app.lang = "zh"
+    key, params = app._last_audition_status
+    app._audition_status_lbl.config(text=t(key, app.lang, **params))
+    assert "请先生成 IR" in app._audition_status_lbl.text

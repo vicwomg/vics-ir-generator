@@ -131,3 +131,66 @@ def test_cancel_event_stops_job_and_cli_runs(tmp_path):
         ]
         == "merged"
     )
+
+
+def test_cuki_partial_family_survival_and_error_classification(tmp_path, monkeypatch):
+    import acoustic_ir.service as svc
+
+    p, m, _, fs = make_synth_guitar_pair(fs=44100, duration_sec=25.0)
+    rng = np.random.default_rng(123)
+    p = p + rng.normal(0, 0.02, len(p))
+    m = m + rng.normal(0, 0.04, len(m))
+    p_wav, m_wav = tmp_path / "guitar.wav", tmp_path / "mic.wav"
+    sf.write(p_wav, p, fs, subtype="PCM_24")
+    sf.write(m_wav, m, fs, subtype="PCM_24")
+
+    def _boom_stage2(*_args, **_kwargs):
+        raise ValueError("Cuki Python Stage 2 produced a silent or non-finite IR.")
+
+    monkeypatch.setattr(svc, "_compute_cuki_stage2_m", _boom_stage2)
+
+    req = GenerationRequest(
+        piezo_path=p_wav,
+        mic_path=m_wav,
+        output_dir=tmp_path / "out_partial",
+        selected_variants=["cuki_py_std", "cuki_py_m", "cuki_py_bld"],
+    )
+    res = run_generation_job(req)
+    outcomes = {o.spec.id: o for o in res.outcomes}
+    assert outcomes["cuki_py_std"].status == "ok"
+    assert outcomes["cuki_py_bld"].status == "ok"
+    assert outcomes["cuki_py_m"].status == "error"
+    assert "silent or non-finite" in outcomes["cuki_py_m"].message
+
+
+def test_low_headroom_pcm16_warning_deduplicated(tmp_path, monkeypatch):
+    import acoustic_ir.service as svc
+    from acoustic_ir.models import Diagnostic
+
+    p, m, _, fs = make_synth_guitar_pair(fs=44100, duration_sec=25.0)
+    rng = np.random.default_rng(123)
+    p = p + rng.normal(0, 0.02, len(p))
+    m = m + rng.normal(0, 0.04, len(m))
+    p_wav, m_wav = tmp_path / "guitar.wav", tmp_path / "mic.wav"
+    sf.write(p_wav, p, fs, subtype="PCM_24")
+    sf.write(m_wav, m, fs, subtype="PCM_24")
+
+    orig_norm = svc.normalize_ir
+
+    def _always_low_headroom(ir, mode, p_ref=None, bit_depth="PCM_24"):
+        out, _ = orig_norm(ir, mode, p_ref=p_ref, bit_depth=bit_depth)
+        return out, [Diagnostic("warning", "low_headroom_pcm16", {"peak_dbfs": -24.0})]
+
+    monkeypatch.setattr(svc, "normalize_ir", _always_low_headroom)
+
+    req = GenerationRequest(
+        piezo_path=p_wav,
+        mic_path=m_wav,
+        output_dir=tmp_path / "out_dedup",
+        selected_variants=["merged", "vic_orig"],
+        bit_depth="PCM_16",
+        normalization="unity_rms",
+    )
+    res = run_generation_job(req)
+    low_warnings = [w for w in res.preflight.warnings if w.code == "low_headroom_pcm16"]
+    assert len(low_warnings) == 1
