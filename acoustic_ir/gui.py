@@ -43,14 +43,14 @@ GEAR_PRESETS: dict[str, dict[str, Any]] = {
         "target_sample_rate": 48000,
     },
     "classic_pedal": {
-        "bit_depth": "PCM_16",
+        "bit_depth": "PCM_24",
         "ir_length": 2048,
         "target_sample_rate": 44100,
     },
     "compact_slot": {
-        "bit_depth": "PCM_16",
+        "bit_depth": "PCM_24",
         "ir_length": 1024,
-        "target_sample_rate": 44100,
+        "target_sample_rate": 48000,
     },
 }
 
@@ -656,6 +656,15 @@ class AcousticIRApp:
             lines = [t("preflight_errors", self.lang, count=len(errs))]
             lines.extend(_format_diagnostic(d, self.lang) for d in errs)
             self._preflight_lbl.config(text="\n".join(lines))
+        elif (
+            not self._preflight_dirty
+            and self._last_result is not None
+            and self._last_result.preflight.warnings
+        ):
+            warns = self._last_result.preflight.warnings
+            lines = [t("preflight_warnings", self.lang, count=len(warns))]
+            lines.extend(_format_diagnostic(d, self.lang) for d in warns)
+            self._preflight_lbl.config(text="\n".join(lines))
         else:
             self._preflight_lbl.config(text=t("preflight_ok", self.lang))
 
@@ -860,6 +869,9 @@ class AcousticIRApp:
         """Swap the figure inside the single reused ``FigureCanvasTkAgg`` widget."""
         if self._canvas is None:
             return
+        old_fig = self._canvas.figure
+        if old_fig is not None:
+            new_fig.set_size_inches(old_fig.get_size_inches(), forward=False)
         self._canvas.figure = new_fig
         new_fig.set_canvas(self._canvas)
         self._canvas.draw_idle()

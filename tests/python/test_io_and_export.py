@@ -220,3 +220,12 @@ def test_preflight_extra_warnings_and_errors(tmp_path: Path) -> None:
     sf.write(tmp_path / "fs96.wav", ok[:fs], 96000, subtype="PCM_24")
     _, _, rep_ns = load_and_validate_pair(tmp_path / "fs96.wav", tmp_path / "fs96.wav")
     assert rep_ns.ok and any(w.code == "nonstandard_hardware_rate" for w in rep_ns.warnings)
+
+    _, _, rep_bad_sr = load_and_validate_pair(
+        tmp_path / "ok.wav",
+        tmp_path / "ok.wav",
+        target_sample_rate=0,
+    )
+    assert not rep_bad_sr.ok and any(
+        e.code == "unsupported_resample_ratio" for e in rep_bad_sr.errors
+    )

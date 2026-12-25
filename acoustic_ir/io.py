@@ -225,6 +225,23 @@ def load_and_validate_pair(
     warnings: list[Diagnostic] = []
     errors: list[Diagnostic] = []
 
+    if target_sample_rate is not None and int(target_sample_rate) <= 0:
+        errors.append(
+            Diagnostic(
+                level="error",
+                code="unsupported_resample_ratio",
+                params={
+                    "role": "request",
+                    "orig_sample_rate": 0,
+                    "target_sample_rate": int(target_sample_rate),
+                    "up": 0,
+                    "down": 1,
+                    "max_ratio": MAX_RESAMPLE_RATIO,
+                },
+            )
+        )
+        return None, None, PreflightReport(ok=False, warnings=warnings, errors=errors)
+
     p_path = Path(piezo_path)
     m_path = Path(mic_path)
 

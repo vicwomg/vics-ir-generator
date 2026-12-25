@@ -194,3 +194,13 @@ def test_low_headroom_pcm16_warning_deduplicated(tmp_path, monkeypatch):
     res = run_generation_job(req)
     low_warnings = [w for w in res.preflight.warnings if w.code == "low_headroom_pcm16"]
     assert len(low_warnings) == 1
+
+
+def test_cli_rejects_non_positive_numeric_flags(tmp_path):
+    from acoustic_ir.cli import main as cli_main
+
+    p_wav = tmp_path / "p.wav"
+    m_wav = tmp_path / "m.wav"
+    assert cli_main([str(p_wav), str(m_wav), "--sample-rate", "0"]) == 1
+    assert cli_main([str(p_wav), str(m_wav), "--ir-length", "0"]) == 1
+    assert cli_main([str(p_wav), str(m_wav), "--smoothing", "-0.5"]) == 1

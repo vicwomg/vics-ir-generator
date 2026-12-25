@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import math
 import sys
 from pathlib import Path
 
@@ -117,6 +118,12 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         selected = _resolve_variants(args.variants)
+        if args.ir_length <= 0:
+            raise ValueError("--ir-length must be a positive integer.")
+        if args.sample_rate is not None and args.sample_rate <= 0:
+            raise ValueError("--sample-rate must be a positive integer.")
+        if not math.isfinite(args.smoothing) or args.smoothing < 0.0:
+            raise ValueError("--smoothing must be a finite non-negative number.")
     except ValueError as exc:
         print(str(exc), file=sys.stderr)
         return 1

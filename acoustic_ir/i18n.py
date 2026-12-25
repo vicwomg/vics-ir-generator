@@ -45,8 +45,8 @@ STRINGS: dict[str, dict[str, str]] = {
         "gear_preset_label": "Preset:",
         "gear_preset_keep_original": "Keep Original (24-bit / 2048 / source SR)",
         "gear_preset_universal_pedal": "Universal Pedal (24-bit / 2048 / 48 kHz)",
-        "gear_preset_classic_pedal": "Classic Pedal (16-bit / 2048 / 44.1 kHz)",
-        "gear_preset_compact_slot": "Compact Slot (16-bit / 1024 / 44.1 kHz)",
+        "gear_preset_classic_pedal": "Classic Pedal (24-bit / 2048 / 44.1 kHz)",
+        "gear_preset_compact_slot": "Compact Slot (24-bit / 1024 / 48 kHz)",
         "gear_preset_hint": "Changing a preset fills Advanced settings below once; you can still tweak them freely.",
         # Variants
         "section_variants": "IR Algorithms",
@@ -213,8 +213,8 @@ STRINGS: dict[str, dict[str, str]] = {
         "gear_preset_label": "预设:",
         "gear_preset_keep_original": "保持原始 (24-bit / 2048 / 源采样率)",
         "gear_preset_universal_pedal": "通用效果器 (24-bit / 2048 / 48 kHz)",
-        "gear_preset_classic_pedal": "经典效果器 (16-bit / 2048 / 44.1 kHz)",
-        "gear_preset_compact_slot": "精简槽位 (16-bit / 1024 / 44.1 kHz)",
+        "gear_preset_classic_pedal": "经典效果器 (24-bit / 2048 / 44.1 kHz)",
+        "gear_preset_compact_slot": "精简槽位 (24-bit / 1024 / 48 kHz)",
         "gear_preset_hint": "切换预设会一次性填充“高级”选项中的参数，您仍可随时手动微调。",
         # Variants
         "section_variants": "IR 生成算法",
