@@ -87,13 +87,11 @@ def open_folder_safe(path: Path) -> bool:
 def _format_diagnostic(diag: Diagnostic, lang: str) -> str:
     key = f"diag_{diag.code}"
     params = dict(diag.params)
-    if "ratio" in params and "ratio_pct" not in params:
+    if "clip_ratio" in params and "ratio_pct" not in params:
         try:
-            params["ratio_pct"] = float(params["ratio"]) * 100.0
+            params["ratio_pct"] = float(params["clip_ratio"]) * 100.0
         except Exception:
             params["ratio_pct"] = 0.0
-    if "corr_score" in params and "correlation_score" not in params:
-        params["correlation_score"] = params["corr_score"]
     return t(key, lang, **params)
 
 

@@ -54,3 +54,49 @@ def test_gui_module_metadata_and_safe_folder_open(monkeypatch, tmp_path):
     )
     assert gui.open_folder_safe(tmp_path) is True
     assert calls == [(["xdg-open", str(tmp_path)], {})]
+
+
+def test_format_diagnostic_matches_all_io_codes_in_en_and_zh():
+    from acoustic_ir.gui import _format_diagnostic
+    from acoustic_ir.models import Diagnostic
+
+    emitted = [
+        Diagnostic("error", "file_unreadable", {"role": "piezo", "path": "a.wav", "reason": "boom"}),
+        Diagnostic("error", "duration_exceeds_limit", {"role": "mic", "duration_sec": 700.5, "max_duration_sec": 600.0}),
+        Diagnostic(
+            "error",
+            "unsupported_resample_ratio",
+            {
+                "role": "piezo",
+                "orig_sample_rate": 44100,
+                "target_sample_rate": 48001,
+                "up": 48001,
+                "down": 44100,
+                "max_ratio": 512,
+            },
+        ),
+        Diagnostic("warning", "multichannel_extracted", {"role": "mic", "channels": 2}),
+        Diagnostic("error", "silent_audio", {"role": "piezo", "peak": 0.0, "rms_dbfs": -240.0}),
+        Diagnostic("error", "non_finite_audio", {"role": "mic"}),
+        Diagnostic(
+            "warning",
+            "clipping_detected",
+            {"role": "piezo", "clipped_samples": 120, "clip_ratio": 0.025},
+        ),
+        Diagnostic(
+            "error",
+            "sample_rate_mismatch",
+            {"piezo_sample_rate": 44100, "mic_sample_rate": 48000},
+        ),
+        Diagnostic("warning", "nonstandard_hardware_rate", {"sample_rate": 96000}),
+        Diagnostic("warning", "low_correlation", {"correlation_score": 0.08}),
+        Diagnostic("warning", "low_headroom_pcm16", {"peak_dbfs": -24.5}),
+    ]
+
+    for lang in ("en", "zh"):
+        for diag in emitted:
+            rendered = _format_diagnostic(diag, lang)
+            assert rendered != f"diag_{diag.code}"
+            assert "{" not in rendered and "}" not in rendered
+            if diag.code == "clipping_detected":
+                assert "2.50%" in rendered
